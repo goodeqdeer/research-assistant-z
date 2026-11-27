@@ -2,6 +2,7 @@
   "use strict";
   const R=window.RLab,{$,$$,state,invoke,navigate,icons,toast,escapeHtml,dateLabel,statusBadge,emptyRow,nativeDialog}=R;
   let settingsData=null,searchTimer,aiChange=null,aiHistoryPage=1,aiHistoryPages=1,aiHistoryTimer,aiHistoryItems=[];
+  let updateCheckInFlight=null;
   let trashItems=[],trashPage=1,trashPageSize=20;
   let currentConversationId=null,aiMessages=[],lastAiPrompt="",lastAiReply="";
   const aiHistorySelection=new Set();
@@ -205,11 +206,43 @@
       </div>
       <p>完整工作区包含数据库及 library、uploads 中的托管文件。外部链接原文件不包含；换机恢复后需重新配置 API 凭据。</p>
       <p id="backup-result" class="muted" role="status"></p>`,
-    updates:`<header><h2>更新</h2><p>原位升级保留本地数据和附件</p></header><div class="status-banner connected"><i data-lucide="badge-check"></i><span><b>当前版本已就绪</b><small>更新前会创建备份并执行迁移预检</small></span></div><button class="button"><i data-lucide="refresh-cw"></i>检查更新</button>`,
+    updates:`<header><h2>更新</h2><p>当前版本 ${escapeHtml(state.appInfo?.version || "—")}</p></header>
+      <div class="status-banner"><i data-lucide="info"></i><span><b id="update-check-status" role="status">检查 GitHub 上的正式发行版</b><small>原位升级保留本地数据和附件</small></span></div>
+      <button class="button" type="button" id="check-updates"><i data-lucide="refresh-cw"></i>检查更新</button>
+      <button class="button" type="button" id="open-update-release" hidden>查看发行版</button>`,
     about:`<header><h2>关于</h2><p>独立桌面科研记录与资料管理工具</p></header><div class="about-product"><span class="brand-mark">R</span><div><h3>${escapeHtml(d.about.product)}</h3><p>作者：${escapeHtml(d.about.author)}</p><small>正式进程不监听 HTTP/TCP 端口</small>
       ${d.about.repository_url ? `<a class="github-link" href="${escapeHtml(d.about.repository_url)}" data-open-url="${escapeHtml(d.about.repository_url)}"><i data-lucide="github"></i>${escapeHtml(d.about.repository_url.replace(/^https:\/\//, ""))}</a>` : ""}</div></div>`,
   };node.innerHTML=templates[section]||templates.workspace;if(section==="appearance")$("#settings-skin").value=document.documentElement.dataset.skin;icons();}
   async function saveSettings(form){const payload=Object.fromEntries(new FormData(form));payload.section=form.dataset.settingsForm;for(const checkbox of $$('input[type="checkbox"]',form))payload[checkbox.name]=checkbox.checked;try{await invoke("settings.save",payload);settingsData=await invoke("settings.get",{});showSettings(payload.section==="executor"?"executors":payload.section);toast("设置已保存");}catch(error){toast(error.message);}}
+
+  async function checkUpdates(button) {
+    const status = $("#update-check-status");
+    const release = $("#open-update-release");
+    button.disabled = true;
+    release.hidden = true;
+    status.textContent = "正在检查更新…";
+    try {
+      updateCheckInFlight ??= invoke("updates.check").finally(() => { updateCheckInFlight = null; });
+      const result = await updateCheckInFlight;
+      if (result.status === "disabled") status.textContent = "更新检查已禁用。";
+      else if (result.status === "no_release") status.textContent = "GitHub 暂无正式发行版。";
+      else if (result.status !== "ok") status.textContent = "无法连接 GitHub，请稍后重试。";
+      else {
+        const current = result.update_available
+          ? ("有新版本 " + result.latest_version + "，当前版本 " + result.current_version + "。")
+          : ("当前版本 " + result.current_version + "，未发现更新。");
+        status.textContent = result.stale ? "无法连接 GitHub，以下为上次检查结果。 " + current : current;
+        if (result.release_url) {
+          release.dataset.openUrl = result.release_url;
+          release.hidden = false;
+        }
+      }
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  }
 
   function aiValue(value){if(value===null||value===undefined||value==="")return "清空";if(typeof value==="object")return JSON.stringify(value);return String(value);}
   function renderAiDraft(draft, index) {
@@ -365,6 +398,11 @@
     const section=event.target.closest("[data-settings-section]");if(section)showSettings(section.dataset.settingsSection);
     if (event.target.closest("#workspace-choose-directory")) {
       await chooseWorkspaceDirectory($("#workspace-choose-directory"));
+      return;
+    }
+    const updateButton = event.target.closest("#check-updates");
+    if (updateButton) {
+      await checkUpdates(updateButton);
       return;
     }
     const apiAction = event.target.closest("[data-api-action]");

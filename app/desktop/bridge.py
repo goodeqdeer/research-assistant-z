@@ -120,6 +120,7 @@ class DesktopBridge:
             "trash.move": lambda payload, version: self._service.trash_move(payload),
             "trash.restore": lambda payload, version: self._service.trash_restore(payload),
             "trash.purge": lambda payload, version: self._service.trash_purge(payload),
+            "updates.check": lambda payload, version: self._service.check_updates(),
             "settings.get": lambda payload, version: self._service.settings_get(payload),
             "settings.save": lambda payload, version: self._service.settings_save(payload),
             "workspace.directory.choose": lambda payload, version: self._choose_workspace_directory(),

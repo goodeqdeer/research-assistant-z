@@ -22,6 +22,10 @@ class FakeResponse:
         return json.dumps(self.body, ensure_ascii=False).encode("utf-8")
 
 
+def fake_dns(host, port, **kwargs):
+    return [(None, None, None, "", ("192.0.2.1", port))]
+
+
 def test_gpt_56_request_preserves_low_latency_reasoning(monkeypatch):
     captured = {}
 
@@ -35,6 +39,7 @@ def test_gpt_56_request_preserves_low_latency_reasoning(monkeypatch):
         }, ensure_ascii=False)}}]})
 
     monkeypatch.setattr("app.ai_service._open_url", fake_urlopen)
+    monkeypatch.setattr("app.ai_service.socket.getaddrinfo", fake_dns)
     result, mode = organize_note("完成 WB。", AIConfig(
         api_url="https://api.openai.com/v1", api_key="test-key",
         model="gpt-5.6-terra", enabled=True, allow_private=True,
@@ -57,6 +62,7 @@ def test_compatible_provider_does_not_receive_openai_specific_reasoning(monkeypa
         }}]})
 
     monkeypatch.setattr("app.ai_service._open_url", fake_urlopen)
+    monkeypatch.setattr("app.ai_service.socket.getaddrinfo", fake_dns)
     organize_note("完成。", AIConfig(
         api_url="https://provider.example.test/v1", api_key="test-key",
         model="compatible-model", enabled=True, allow_private=True,

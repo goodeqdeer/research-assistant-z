@@ -1,7 +1,10 @@
 from pathlib import Path
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
+from uuid import uuid4
 
 from app import create_app, db
+from app.desktop.bridge import DesktopBridge
+from app.services.desktop_workspace import DesktopApplicationService
 from app.migration_service import run_migrations_with_backup
 from app.update_service import check_for_update, is_newer_version
 
@@ -57,6 +60,34 @@ def test_update_route_is_authenticated_and_returns_release(client, auth, monkeyp
     assert response.status_code == 200
     assert response.get_json()["update_available"] is True
     assert response.get_json()["enabled"] is True
+
+
+def test_desktop_update_check_reads_release_and_reports_missing_release(app, tmp_path, monkeypatch):
+    monkeypatch.setattr(app, "instance_path", str(tmp_path))
+    app.config["UPDATE_CHECK_ENABLED"] = True
+    bridge = DesktopBridge(DesktopApplicationService(app), object(), {})
+    request = {"request_id": str(uuid4()), "command": "updates.check", "payload": {}}
+
+    def latest(repository):
+        assert repository == app.config["UPDATE_REPOSITORY"]
+        return {"latest_version": "999.0.0", "release_url": "https://github.com/example/project/releases/tag/v999.0.0"}
+
+    monkeypatch.setattr("app.update_service._fetch_latest_release", latest)
+    result = bridge.invoke(request)
+    assert result["ok"]
+    assert result["data"]["update_available"] is True
+
+    def no_release(repository):
+        raise HTTPError("https://api.github.com/", 404, "Not Found", None, None)
+
+    monkeypatch.setattr("app.update_service._fetch_latest_release", no_release)
+    result = bridge.invoke(request)
+    assert result["ok"]
+    assert result["data"]["status"] == "no_release"
+    assert not result["data"]["update_available"]
+
+    app.config["UPDATE_CHECK_ENABLED"] = False
+    assert bridge.invoke(request)["data"]["status"] == "disabled"
 
 
 def test_first_desktop_migration_creates_backup_and_report(tmp_path, monkeypatch):

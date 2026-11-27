@@ -15,6 +15,7 @@ _INSTALLER_SPEC.loader.exec_module(installer)
 
 def _configure_installer(monkeypatch, tmp_path, payload):
     local_app_data = tmp_path / "local-app-data"
+    monkeypatch.delenv("RESEARCH_ASSISTANT_INSTANCE_DIR", raising=False)
     monkeypatch.setattr(installer, "local_app_data", lambda: local_app_data)
     monkeypatch.setattr(installer, "payload_dir", lambda: payload)
     monkeypatch.setattr(installer, "stop_installed_app", lambda: None)

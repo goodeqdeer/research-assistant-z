@@ -953,7 +953,7 @@ def find_pdf_font_path():
     return None
 
 
-def _pdf_font_name():
+def _pdf_font_name(preferred_path=None):
     """Register and return a CJK-capable font, or fail loudly.
 
     Falling back to a Latin-only face such as Helvetica silently drops every CJK
@@ -968,7 +968,7 @@ def _pdf_font_name():
         return font_name
     configured = os.getenv("RESEARCH_ASSISTANT_PDF_FONT", "").strip()
     failures = []
-    for candidate in (configured, *PDF_FONT_CANDIDATES):
+    for candidate in dict.fromkeys((preferred_path, configured, *PDF_FONT_CANDIDATES)):
         if not candidate:
             continue
         path = Path(candidate)

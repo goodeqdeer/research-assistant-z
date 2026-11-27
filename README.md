@@ -94,11 +94,14 @@ R/LAB 默认采用本地优先模式。数据库、托管文件、日志和 WebV
 
 ## 开发与测试
 
-运行完整测试：
+运行桌面版和共享服务的 Python 测试，以及桌面记录编辑器的 JavaScript 测试。
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
+node --test tests/js/record_editor.test.cjs
 ```
+
+归档的 Flask/Jinja 测试仍可用 `--include-legacy-web --continue-on-collection-errors` 查看历史用例。直接在当前分支运行这些历史用例会遇到已下线的路由和资源路径。
 
 检查桌面前端 JavaScript：
 

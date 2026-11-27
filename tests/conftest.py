@@ -1,6 +1,56 @@
+from pathlib import Path
+
 import pytest
 
 from app import create_app, db
+
+
+_TESTS_DIR = Path(__file__).parent
+_LEGACY_WEB_MODULES = {
+    "test_dashboard_metrics.py",
+    "test_design_tokens.py",
+    "test_edited_at.py",
+    "test_layout_proportions.py",
+    "test_navigation_structure.py",
+    "test_state_tones.py",
+    "test_tab_wiring.py",
+}
+_LEGACY_WEB_CASES = {
+    ("test_local_mode.py", "test_local_mode_opens_workspace_and_creates_local_user"),
+    ("test_pdf_font_guard.py", "test_container_and_package_declare_a_cjk_font"),
+}
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--include-legacy-web",
+        action="store_true",
+        help="Include historical Flask/Jinja tests from the retired Web app.",
+    )
+
+
+def pytest_ignore_collect(collection_path, config):
+    # Some archived tests import Web-only modules/resources during collection.
+    if not config.getoption("--include-legacy-web"):
+        if collection_path.parent == _TESTS_DIR and collection_path.name in _LEGACY_WEB_MODULES:
+            return True
+    return None
+
+
+def pytest_collection_modifyitems(config, items):
+    if config.getoption("--include-legacy-web"):
+        return
+
+    selected, archived = [], []
+    for item in items:
+        # The client/auth fixtures below exercise the retired HTTP stack.
+        uses_web_fixture = {"client", "auth"}.intersection(getattr(item, "fixturenames", ()))
+        case = (item.path.name, getattr(item, "originalname", item.name))
+        (archived if item.path.parent == _TESTS_DIR and (uses_web_fixture or case in _LEGACY_WEB_CASES)
+         else selected).append(item)
+    if archived:
+        config.hook.pytest_deselected(items=archived)
+        items[:] = selected
 
 
 @pytest.fixture()

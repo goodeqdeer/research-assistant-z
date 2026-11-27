@@ -37,6 +37,14 @@ def test_desktop_ui_is_local_and_has_no_remote_dependency():
     assert (ROOT / "app/desktop_ui/assets/lucide.min.js").is_file()
 
 
+def test_desktop_update_settings_button_invokes_the_bridge():
+    script = (ROOT / "app/desktop_ui/desktop_system.js").read_text(encoding="utf-8")
+
+    assert 'id="check-updates"' in script
+    assert 'event.target.closest("#check-updates")' in script
+    assert 'invoke("updates.check")' in script
+
+
 def test_dialog_cancel_bypasses_required_field_validation():
     script = (ROOT / "app/desktop_ui/desktop.js").read_text(encoding="utf-8")
 

@@ -1276,22 +1276,14 @@ def _write_record_docx_table_template(target, view):
     document.save(target)
 
 
-def _write_record_pdf_table_template(target, view, font_path):
-    """Write the clean table-first PDF counterpart of the Word template."""
+def _write_record_pdf_table_template(target, view, font_name):
+    """Write the table-first PDF counterpart of the Word template."""
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
-    from reportlab.pdfbase import pdfmetrics
-    from reportlab.pdfbase.ttfonts import TTFont
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import mm
     from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Table, TableStyle
 
-    font_name = "RecordCJK"
-    if font_name not in pdfmetrics.getRegisteredFontNames():
-        try:
-            pdfmetrics.registerFont(TTFont(font_name, font_path))
-        except Exception as exc:
-            raise ValidationError("中文字体无法加载，PDF 导出不可用。") from exc
     ink = colors.HexColor("#202A36")
     navy = colors.HexColor("#244A6B")
     line = colors.HexColor("#AEB8C3")
@@ -4673,6 +4665,19 @@ class DesktopModuleServiceMixin:
             raise ValidationError("接口未返回可用模型名称，可以手动填写。")
         return {"models": models}
 
+    def check_updates(self):
+        from app.update_service import check_for_update
+
+        config = self.flask_app.config
+        if not config["UPDATE_CHECK_ENABLED"]:
+            return {"status": "disabled", "current_version": config["APP_VERSION"]}
+        return check_for_update(
+            self.flask_app.instance_path,
+            repository=config["UPDATE_REPOSITORY"],
+            cache_hours=config["UPDATE_CACHE_HOURS"],
+            force=True,
+        )
+
     def settings_get(self, payload=None):
         def query(workspace):
             user_id = workspace.legacy_user_id
@@ -4779,10 +4784,13 @@ class DesktopModuleServiceMixin:
             elif suffix == ".docx":
                 _write_record_docx_table_template(target, view)
             elif suffix == ".pdf":
-                font_path = self.flask_app.config.get("PDF_FONT_PATH")
-                if not font_path:
-                    raise ValidationError("未找到可用中文字体，PDF 导出不可用。")
-                _write_record_pdf_table_template(target, view, font_path)
+                from app.export_service import PdfFontMissingError, _pdf_font_name
+
+                try:
+                    font_name = _pdf_font_name(self.flask_app.config.get("PDF_FONT_PATH"))
+                except PdfFontMissingError as exc:
+                    raise ValidationError(str(exc)) from exc
+                _write_record_pdf_table_template(target, view, font_name)
             else:
                 raise ValidationError("仅支持导出 JSON、Markdown、Word 或 PDF。")
             return {"path": str(target), "size_bytes": target.stat().st_size}

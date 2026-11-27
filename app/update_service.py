@@ -72,6 +72,12 @@ def _fetch_latest_release(repository, timeout=4):
 def check_for_update(instance_path, repository=GITHUB_REPOSITORY, cache_hours=UPDATE_CACHE_HOURS, force=False):
     cache_path = Path(instance_path) / "update-check.json"
     cached, checked_at = _read_cache(cache_path)
+    if cached:
+        cached = {
+            **cached,
+            "current_version": APP_VERSION,
+            "update_available": is_newer_version(cached.get("latest_version"), APP_VERSION),
+        }
     now = _utcnow()
     if cached and checked_at and not force and now - checked_at < timedelta(hours=cache_hours):
         return {**cached, "cached": True, "stale": False}
@@ -87,11 +93,12 @@ def check_for_update(instance_path, repository=GITHUB_REPOSITORY, cache_hours=UP
         }
         _write_cache(cache_path, result)
         return {**result, "cached": False, "stale": False}
-    except (HTTPError, URLError, OSError, TimeoutError, ValueError, json.JSONDecodeError):
-        if cached:
+    except (URLError, OSError, ValueError) as exc:
+        no_release = isinstance(exc, HTTPError) and exc.code == 404
+        if cached and not no_release:
             return {**cached, "cached": True, "stale": True}
         return {
-            "status": "offline",
+            "status": "no_release" if no_release else "offline",
             "current_version": APP_VERSION,
             "latest_version": "",
             "release_url": "",

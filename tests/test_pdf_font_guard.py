@@ -8,10 +8,14 @@ loud-failure behaviour and the packaging that prevents the failure in the first 
 import os
 from pathlib import Path
 from unittest import mock
+from uuid import uuid4
 
 import pytest
 
 from app import export_service
+from app.desktop.bridge import DesktopBridge
+from app.desktop.native import NativeCapabilities
+from app.services.desktop_workspace import DesktopApplicationService
 
 
 @pytest.fixture()
@@ -26,6 +30,7 @@ def no_system_fonts():
     with mock.patch.object(export_service, "PDF_FONT_CANDIDATES", ()), \
             mock.patch.dict(os.environ, {"RESEARCH_ASSISTANT_PDF_FONT": ""}):
         yield
+    pdfmetrics._fonts.pop("ResearchAssistantCJK", None)
     if registered is not None:
         pdfmetrics._fonts["ResearchAssistantCJK"] = registered
 
@@ -92,6 +97,54 @@ def test_pdf_export_reports_missing_font_without_a_server_error(client, auth, ap
 
     word = client.get(f"/experiments/{experiment_id}/export?format=docx")
     assert word.status_code == 200, "Word 导出不依赖 CJK 字体，必须仍然可用"
+
+
+def test_desktop_export_uses_a_valid_font_when_the_preferred_font_fails(
+    app, tmp_path, no_system_fonts, monkeypatch,
+):
+    system_font = app.config["PDF_FONT_PATH"]
+    if not system_font:
+        pytest.skip("此机器没有可用的系统中文字体")
+    monkeypatch.setattr(export_service, "PDF_FONT_CANDIDATES", (system_font,))
+    broken = tmp_path / "broken.ttf"
+    broken.write_bytes(b"not-a-real-font")
+    app.config["PDF_FONT_PATH"] = str(broken)
+
+    service = DesktopApplicationService(app)
+    project = service.create_project({"title": "导出项目"})
+    record = service.create_record({"project_id": project["id"], "title": "中文记录"})
+    output = tmp_path / "record.pdf"
+    service.export_record({"id": record["id"], "path": str(output)})
+
+    from pypdf import PdfReader
+
+    assert "中文记录" in "".join(page.extract_text() for page in PdfReader(output).pages)
+
+
+def test_desktop_reports_missing_font_and_can_still_export_word(app, tmp_path, no_system_fonts):
+    app.config["PDF_FONT_PATH"] = None
+    service = DesktopApplicationService(app)
+    project = service.create_project({"title": "导出项目"})
+    record = service.create_record({"project_id": project["id"], "title": "中文记录"})
+    native = NativeCapabilities(tmp_path)
+    pdf, word = tmp_path / "record.pdf", tmp_path / "record.docx"
+    native._remember([pdf, word])
+    bridge = DesktopBridge(service, native, {})
+
+    def export(path):
+        return bridge.invoke({
+            "request_id": str(uuid4()), "command": "record.export",
+            "payload": {"id": record["id"], "path": str(path)},
+        })
+
+    failed = export(pdf)
+    assert not failed["ok"]
+    assert failed["error"]["code"] == "validation_error"
+    assert "RESEARCH_ASSISTANT_PDF_FONT" in failed["error"]["message"]
+    assert "Word" in failed["error"]["message"]
+    assert not pdf.exists()
+    assert export(word)["ok"]
+    assert word.is_file()
 
 
 def test_healthz_reports_pdf_font_availability(client):
