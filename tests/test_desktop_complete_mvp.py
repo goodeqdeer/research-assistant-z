@@ -80,6 +80,38 @@ def test_complete_resource_planning_and_search_workflow(app):
     assert service.get_note({"id": note["id"]})["title"] == note["title"]
 
 
+def test_global_search_distinguishes_same_named_records_with_current_metadata(app):
+    service = desktop_service(app)
+    first = service.create_project({"title": "项目 A"})
+    second = service.create_project({"title": "项目 B"})
+    name = "图像复核记录"
+    record_a = service.create_record(
+        {"project_id": first["id"], "title": name, "experiment_date": "2026-11-01"},
+    )
+    record_b = service.create_record(
+        {"project_id": second["id"], "title": name, "experiment_date": "2026-11-02"},
+    )
+    service.update_record(
+        {"id": record_a["id"], "actual_result": "用于复核的正文标记"},
+        record_a["row_version"],
+    )
+    service.update_project({"id": first["id"], "title": "项目 A 更新名称"}, first["row_version"])
+
+    hits = {item["id"]: item for item in service.search({"query": name})["items"]}
+    assert {
+        record_id: (item["project_title"], item["record_code"], item["experiment_date"])
+        for record_id, item in hits.items()
+    } == {
+        record_a["id"]: ("项目 A 更新名称", record_a["record_code"], "2026-11-01"),
+        record_b["id"]: ("项目 B", record_b["record_code"], "2026-11-02"),
+    }
+    assert all(not item["excerpt"] for item in hits.values())
+    assert "正文标记" in service.search({"query": "正文标记"})["items"][0]["excerpt"]
+    service.rebuild_search()
+    hit = service.search({"query": record_a["record_code"]})["items"][0]
+    assert hit["id"] == record_a["id"] and not hit["excerpt"]
+
+
 def test_ai_change_set_only_applies_accepted_fields_and_creates_revision(app):
     service = desktop_service(app)
     project = service.create_project({"title": "AI 审计项目"})

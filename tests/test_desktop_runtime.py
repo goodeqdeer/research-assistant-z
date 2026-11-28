@@ -179,7 +179,10 @@ def test_experiment_records_use_dedicated_editor_page():
     assert 'data-view-panel="record-edit"' in html
     assert 'id="record-edit-surface"' in html
     assert "const detail=$(\"#record-inline-detail\")" in research_script
-    assert 'navigate("record-edit",{id:Number(record.dataset.openRecord)})' in research_script
+    assert (
+        'navigate("record-edit",{id:Number(record.dataset.openRecord),projectOrigin:projectRecordOrigin()})'
+        in research_script
+    )
     assert 'const panelView = view === "protocols" ? "notes" : view;' in desktop_script
     assert ".record-workspace" in css
 

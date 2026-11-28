@@ -69,7 +69,7 @@
       case "system.ping": data={status:"ok"}; break;
       case "system.app_info": data={version:"desktop-preview",transport:"in-process-js-bridge",http_listener:false,protocol_version:1,protocol_compatibility:{minimum:1,maximum:1},capabilities:["ai.changesets","api.presets","records.batch_export","zotero.jobs"],commands:[],deprecated_commands:{"record.export_batch":{replacement:"record.export.batch",remove_in_protocol:2}}}; break;
       case "dashboard.get": data={workspace:{name:"R/LAB 工作区"},projects:demo.projects,recent_records:demo.records,counts:{projects:3,records:4,open_tasks:demo.tasks.filter(x=>x.status!=="done").length,files:demo.files.length,in_progress:1,awaiting_analysis:1,completed:2}}; break;
-      case "project.list": data=demo.projects.filter(x=>!p.search||`${x.title} ${x.code}`.includes(p.search)); break;
+      case "project.list": {const query=(p.search||"").toLowerCase();data=demo.projects.filter(x=>`${x.title} ${x.code||""} ${x.objective||""}`.toLowerCase().includes(query));break;}
        case "project.create": data={id:Date.now(),title:p.title,code:p.code||"",objective:p.objective||"",status:"active",status_label:"进行中",record_count:0,row_version:1,updated_at:new Date().toISOString()},demo.projects.unshift(data); break;
        case "project.update": {const item=demo.projects.find(x=>x.id===Number(p.id));if(!item)throw new Error("项目不存在");Object.assign(item,{title:p.title,code:p.code||"",objective:p.objective||"",status:p.status||item.status,status_label:statusLabels[p.status||item.status],row_version:item.row_version+1,updated_at:new Date().toISOString()});data=item;break;}
       case "project.bulk": {const selected=demo.projects.filter(item=>(p.ids||[]).map(Number).includes(item.id));if(p.action==="trash")demo.projects=demo.projects.filter(item=>!selected.includes(item));else if(p.action==="status")selected.forEach(item=>{item.status=p.status;item.status_label={active:"进行中",paused:"已暂停",completed:"已完成",archived:"已归档"}[p.status]||p.status;item.row_version+=1;});data={updated:selected.length,skipped:0};break;}
@@ -134,7 +134,21 @@
         break;
       }
       case "api.models.discover": data={models:["demo-chat","demo-reasoner"]}; break;
-      case "search.query": {const all=[...demo.projects.map(x=>({id:x.id,entity_type:"project",title:x.title,excerpt:x.objective,view_key:"projects"})),...demo.records.map(x=>({id:x.id,entity_type:"record",title:x.title,excerpt:x.objective||"",view_key:"record-edit"})),...demo.literature.map(x=>({id:x.id,entity_type:"literature",title:x.title,excerpt:x.abstract,view_key:"literature"}))];data={mode:"like",diagnostic:"连续子串匹配",items:all.filter(x=>JSON.stringify(x).toLowerCase().includes(String(p.query||"").toLowerCase()))};break;}
+      case "search.query": {
+        const query=String(p.query||"").toLowerCase();
+        const records=demo.records.filter(x=>[x.title,x.record_code,x.objective].some(value=>value?.toLowerCase().includes(query)));
+        const projects=demo.projects.filter(x=>[x.title,x.objective].some(value=>value?.toLowerCase().includes(query)));
+        const literature=demo.literature.filter(x=>[x.title,x.abstract].some(value=>value?.toLowerCase().includes(query)));
+        data={mode:"like",diagnostic:"连续子串匹配",items:[
+          ...projects.map(x=>({id:x.id,entity_type:"project",title:x.title,excerpt:x.objective,view_key:"projects"})),
+          ...records.map(({id,title,project_title,record_code,experiment_date,objective})=>({
+            id,title,project_title,record_code,experiment_date,entity_type:"record",view_key:"record-edit",
+            excerpt:objective?.toLowerCase().includes(query)?objective:"",
+          })),
+          ...literature.map(x=>({id:x.id,entity_type:"literature",title:x.title,excerpt:x.abstract,view_key:"literature"})),
+        ]};
+        break;
+      }
       case "search.rebuild": data={count:12,mode:"fts5-trigram",diagnostic:"FTS5 trigram"}; break;
       case "ai.preview": data={target:{title:"当前对象"},base_row_version:1,endpoint:"https://api.openai.com/v1",model:"gpt-5.6-terra",api_enabled:false,estimated_characters:240,source_snapshot:{},warning:"应用操作会直接写入所选字段，并生成可撤销的变更记录。"}; break;
       case "ai.conversation.create": {const item={id:Date.now(),title:p.title||"新聊天",project_id:p.project_id||null,selected_record_ids:p.record_ids||[],messages:[],updated_at:new Date().toISOString()};demo.aiConversations.unshift(item);data=item;break;}
@@ -239,15 +253,15 @@
     if(state.dirty&&switchingRecord){if(!await modules.get("record-edit")?.save?.())return false;clearTimeout(state.saveTimer);}
     const panelView = view === "protocols" ? "notes" : view;
     const panel=$(`[data-view-panel="${panelView}"]`);if(!panel){toast("页面不存在");return;}
+    const leaving=state.history[state.historyIndex];if(options.push!==false&&leaving&&leaving.view===state.view)leaving.ui=captureNavigationState();
     $$(".view").forEach(item=>item.classList.remove("active"));panel.classList.add("active");
     const parent=navParent[view]||view;$$(`.nav-item`).forEach(item=>item.classList.toggle("active",item.dataset.view===parent));
-    const leaving=state.history[state.historyIndex];if(options.push!==false&&leaving&&leaving.view===state.view)leaving.ui=captureNavigationState();
     state.view=view;state.params={...params};setAssistantContext();
     if(options.push!==false){state.history=state.history.slice(0,state.historyIndex+1);state.history.push({view,params:{...params}});state.historyIndex=state.history.length-1;}
     updateHistory();$("#workspace").scrollTop=0;
-    restoreNavigationControls(state.history[state.historyIndex]?.ui);const loader=modules.get(view);if(loader?.load){try{await loader.load(params);}catch(error){toast(error.message);$$('.view').forEach(item=>item.classList.remove('active'));previous.panel?.classList.add('active');state.view=previous.view;state.params=previous.params;if(options.push!==false){state.history=state.history.slice(0,-1);state.historyIndex=previous.historyIndex;}updateHistory();return false;}}
+    restoreNavigationControls(state.history[state.historyIndex]?.ui);const loader=modules.get(view);if(loader?.load){try{await loader.load(params,{fromHistory:options.push===false});}catch(error){toast(error.message);$$('.view').forEach(item=>item.classList.remove('active'));previous.panel?.classList.add('active');state.view=previous.view;state.params=previous.params;if(options.push!==false){state.history=state.history.slice(0,-1);state.historyIndex=previous.historyIndex;}updateHistory();return false;}}
+    if(view==="search")$("#global-search-input")?.focus({preventScroll:true});
     restoreNavigationState(state.history[state.historyIndex]?.ui);icons();
-    if(view==="search")setTimeout(()=>$("#global-search-input")?.focus(),20);
     return true;
     }finally{if(state.navigationLock===navigationKey)state.navigationLock="";}
   }
@@ -276,7 +290,17 @@
     }
   }
   function updateHistory(){$("#nav-back").disabled=state.historyIndex<=0;$("#nav-forward").disabled=state.historyIndex>=state.history.length-1;}
-  async function moveHistory(delta){const previousIndex=state.historyIndex,next=previousIndex+delta;if(next<0||next>=state.history.length)return;const current=state.history[previousIndex];if(current)current.ui=captureNavigationState();state.historyIndex=next;const item=state.history[next];if(!await navigate(item.view,item.params,{push:false}))state.historyIndex=previousIndex;updateHistory();}
+  async function moveHistory(delta){
+    const previousIndex=state.historyIndex,next=previousIndex+delta;
+    if(state.navigationBusy||!delta||next<0||next>=state.history.length)return false;
+    const current=state.history[previousIndex];
+    if(current)current.ui=captureNavigationState();
+    state.historyIndex=next;
+    const item=state.history[next],moved=await navigate(item.view,item.params,{push:false});
+    if(!moved)state.historyIndex=previousIndex;
+    updateHistory();
+    return moved;
+  }
   async function refresh(){if(state.view==="record-edit"&&state.dirty&&!await modules.get("record-edit")?.save?.())return;const loader=modules.get(state.view);if(loader?.load)await loader.load(state.params);else await loadInitial();toast("视图已刷新");}
 
   function validateProtocol(info){
@@ -341,7 +365,13 @@
         }
         openDialog(open.dataset.open);return;
       }
-      const recordView=event.target.closest("[data-record-view]");if(recordView){event.preventDefault();navigate(recordView.dataset.recordView,{id:state.currentRecord?.id});return;}
+      const recordView=event.target.closest("[data-record-view]");
+      if(recordView){
+        event.preventDefault();
+        const {projectOrigin,searchOrigin}=state.params;
+        navigate(recordView.dataset.recordView,{id:state.currentRecord?.id,projectOrigin,searchOrigin});
+        return;
+      }
     });
     $("#nav-back").addEventListener("click",()=>moveHistory(-1));$("#nav-forward").addEventListener("click",()=>moveHistory(1));$("#refresh-view").addEventListener("click",refresh);
     $("#skin-select").addEventListener("change",event=>{document.documentElement.dataset.skin=event.target.value;localStorage.setItem("rlab-desktop-skin",event.target.value);});
@@ -364,7 +394,7 @@
     catch(error){toast(error.message);}
   }
 
-  window.RLab={$, $$, state, modules, invoke, register, navigate, loadInitial, fillProjectOptions, icons, toast, escapeHtml, dateLabel, formatBytes, statusBadge, emptyRow, openDialog, nativeDialog, confirmAction, paginate, renderPagination, setAssistantContext};
+  window.RLab={$, $$, state, modules, invoke, register, navigate, moveHistory, loadInitial, fillProjectOptions, icons, toast, escapeHtml, dateLabel, formatBytes, statusBadge, emptyRow, openDialog, nativeDialog, confirmAction, paginate, renderPagination, setAssistantContext};
   window.addEventListener("pywebviewready",boot,{once:true});
   window.addEventListener("DOMContentLoaded",()=>{if(!bridgeRequired)setTimeout(boot,window.pywebview?.api?0:350);});
 })();

@@ -242,9 +242,11 @@ def _json(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def _search_excerpt(body, query):
+def _search_excerpt(body, query, *, require_match=False):
     content = re.sub(r"\s+", " ", body).strip()
     match = re.search(re.escape(query), content, re.IGNORECASE)
+    if require_match and not match:
+        return ""
     start = max(0, match.start() - 45) if match else 0
     end = start + 180
     return ("…" if start else "") + content[start:end] + ("…" if end < len(content) else "")
@@ -4425,10 +4427,36 @@ class DesktopModuleServiceMixin:
                     SearchDocument.workspace_id == workspace.id,
                     or_(SearchDocument.title.ilike(pattern), SearchDocument.body.ilike(pattern), SearchDocument.keywords.ilike(pattern)),
                 ).order_by(SearchDocument.updated_at.desc()).limit(80).all()
-            return {"mode": mode, "diagnostic": diagnostic,
-                    "items": [{"id": row.entity_id, "entity_type": row.entity_type, "title": row.title,
-                               "excerpt": _search_excerpt(row.body, query_text), "view_key": row.view_key}
-                              for row in rows]}
+            record_ids = [row.entity_id for row in rows if row.entity_type == "record"]
+            record_context = {}
+            if record_ids:
+                records = db.session.execute(
+                    db.select(LabRecord.id, ResearchProject.title, LabRecord.record_code, LabRecord.experiment_date)
+                    .join(ResearchProject, ResearchProject.id == LabRecord.project_id)
+                    .where(
+                        LabRecord.workspace_id == workspace.id, LabRecord.is_deleted.is_(False),
+                        ResearchProject.workspace_id == workspace.id, LabRecord.id.in_(record_ids),
+                    )
+                )
+                record_context = {
+                    record_id: {"project_title": project_title, "record_code": code, "experiment_date": _iso(experiment_date)}
+                    for record_id, project_title, code, experiment_date in records
+                }
+
+            items = []
+            for row in rows:
+                is_record = row.entity_type == "record"
+                context = record_context.get(row.entity_id, {}) if is_record else {}
+                body = row.body or ""
+                if context and not row.keywords:
+                    # A rebuilt index also stores the record number on the first line.
+                    body = body.removeprefix(f"{context['record_code']}\n")
+                items.append({
+                    "id": row.entity_id, "entity_type": row.entity_type, "title": row.title,
+                    "excerpt": _search_excerpt(body, query_text, require_match=is_record),
+                    "view_key": row.view_key, **context,
+                })
+            return {"mode": mode, "diagnostic": diagnostic, "items": items}
         return self._run(query)
 
     def trash_list(self, payload=None):
